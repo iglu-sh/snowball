@@ -17,6 +17,10 @@
       inherit inputs;
       root = ./.;
 
+      nixpkgs.config = {
+        allowUnfree = true;
+      };
+
       example.modules = with inputs; [ disko.nixosModules.disko ];
     };
 }

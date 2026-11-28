@@ -105,7 +105,12 @@ let
               in
               [
                 (dir + "/${systemType}/${system}")
-                (_: { nixpkgs = { inherit overlays; }; })
+                (_: {
+                  nixpkgs = {
+                    inherit overlays;
+                    inherit (options.nixpkgs) config;
+                  };
+                })
               ]
               ++ optionals (hasAttr "modules" allSystems) allSystems.modules
               ++ optionals (hasAttr "modules" systemOptions) systemOptions.modules
