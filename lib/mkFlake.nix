@@ -7,6 +7,9 @@ let
   inherit (inputs) self nixpkgs;
   lib = nixpkgs.lib;
 
+  inputsHasHomeManager = hasAttr "home-manager" inputs;
+  home-manager = inputs.home-manager or { };
+
   # Make required modules available
   inherit (builtins)
     pathExists
@@ -19,12 +22,14 @@ let
     ;
 
   inherit (lib)
+    optional
     optionals
     genAttrs
     optionalAttrs
     recursiveUpdate
     mapAttrsToList
     flatten
+    mkIf
     ;
   inherit (lib.fileset) toList fileFilter;
 
@@ -34,6 +39,7 @@ let
   homeModulesPath = root + "/modules/home";
   overlaysPath = root + "/overlays";
   packagesPath = root + "/packages";
+  homesPath = root + "/homes";
 
   # supported systems
   supportedSystems =
@@ -48,6 +54,26 @@ let
 
   # Additional modules for each system
   allSystems = if (hasAttr "allSystems" options) then options.allSystems else { };
+
+  # This helper function loads the dirs and subdirs
+  # of a directory and creates a home attribute set
+  # e.g.:    <root>/home/alice/default.nix
+  # becomes:
+  # alice = <root>/home/alice;
+  dirToHomes =
+    dir: stateVersion:
+    let
+      users = attrNames (readDir dir);
+      homes = map (user: {
+        "${user}" = {
+          imports = [ (dir + "/${user}") ];
+          home = {
+            inherit stateVersion;
+          };
+        };
+      }) users;
+    in
+    foldl' (setOfHomes: home: setOfHomes // home) { } homes;
 
   # This helper function loads the dirs and subdirs
   # of a directory and creates a hosts attribute set
@@ -114,7 +140,23 @@ let
               ]
               ++ optionals (hasAttr "modules" allSystems) allSystems.modules
               ++ optionals (hasAttr "modules" systemOptions) systemOptions.modules
-              ++ optionals (pathExists nixosModulesPath) (flatten (attrValues self.nixosModules));
+              ++ optionals (pathExists nixosModulesPath) (flatten (attrValues self.nixosModules))
+              ++ optionals inputsHasHomeManager [
+                home-manager.nixosModules.home-manager
+                (
+                  { config, ... }:
+                  {
+                    home-manager = {
+                      extraSpecialArgs = {
+                        inherit inputs;
+                        nixosConfig = config;
+                        target = "${systemType}/${system}";
+                      };
+                      users = mkIf (pathExists homesPath) (dirToHomes homesPath config.system.stateVersion);
+                    };
+                  }
+                )
+              ];
           }
         ))
       ) systemTypes;
