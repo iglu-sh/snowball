@@ -1,5 +1,5 @@
 _:
 
-final: prev: {
+_final: prev: {
   cowAlias = prev.cowsay;
 }

@@ -16,17 +16,14 @@ let
     readDir
     attrNames
     attrValues
-    foldl'
+    listToAttrs
     hasAttr
     elem
     ;
 
   inherit (lib)
-    optional
     optionals
-    genAttrs
     optionalAttrs
-    recursiveUpdate
     mapAttrsToList
     flatten
     mkIf
@@ -55,6 +52,9 @@ let
   # Additional modules for each system
   allSystems = if (hasAttr "allSystems" options) then options.allSystems else { };
 
+  # This helper function checks if a subdir is a directory and returns its name if so
+  getSupDirs = dir: attrNames (lib.filterAttrs (_: type: type == "directory") (readDir dir));
+
   # This helper function loads the dirs and subdirs
   # of a directory and creates a home attribute set
   # e.g.:    <root>/home/alice/default.nix
@@ -64,8 +64,9 @@ let
     dir: stateVersion:
     let
       users = attrNames (readDir dir);
-      homes = map (user: {
-        "${user}" = {
+      homesList = map (user: {
+        name = user;
+        value = {
           imports = [ (dir + "/${user}") ];
           home = {
             inherit stateVersion;
@@ -73,7 +74,7 @@ let
         };
       }) users;
     in
-    foldl' (setOfHomes: home: setOfHomes // home) { } homes;
+    listToAttrs homesList;
 
   # This helper function loads the dirs and subdirs
   # of a directory and creates a hosts attribute set
@@ -86,8 +87,8 @@ let
   dirToSystems =
     dir:
     let
-      systemTypes = attrNames (readDir dir);
-      systems = map (
+      systemTypes = getSupDirs dir;
+      systemsList = map (
         systemType:
         # End the evaluation if a system type is not in the supportedSystems list
         assert
@@ -96,72 +97,81 @@ let
             ${systemType} is not in the list of supported systems (${toString supportedSystems}).
             Please change the name of the directory or add the type to `supportedSystems`.
           '';
-        (genAttrs (attrNames (readDir (dir + "/${systemType}"))) (
-          system:
+
+        let
+          systemNames = getSupDirs (dir + "/${systemType}");
+        in
+        map (
+          name:
           let
-            hasSystem = hasAttr "${system}" options;
-            systemOptions = if hasSystem then options."${system}" else { };
+            systemOptions = options."${name}" or { };
           in
-          lib.nixosSystem {
-            system = systemType;
-            specialArgs = {
-              inherit inputs;
-              inherit self;
-            }
-            // optionalAttrs (hasAttr "specialArgs" allSystems) allSystems.specialArgs
-            // optionalAttrs (hasAttr "specialArgs" systemOptions) systemOptions.specialArgs;
-            modules =
-              let
-                # Add own packages as overaly under pkgs.snowball.<package_name>
-                snowballPackages =
-                  if (pathExists packagesPath) then
+          {
+            inherit name;
+            value = lib.nixosSystem {
+              system = systemType;
+
+              specialArgs = {
+                inherit inputs;
+                inherit self;
+              }
+              // (systemOptions.specialArgs or { })
+              // (allSystems.specialArgs or { });
+
+              modules =
+                let
+                  # Add own packages as overaly under pkgs.snowball.<package_name>
+                  snowballPackages =
+                    if (pathExists packagesPath) then
+                      {
+                        snowballPackages = _final: _prev: {
+                          snowball = self.packages."${systemType}";
+                        };
+                      }
+                    else
+                      { };
+
+                  # Combine package overlay with user defined overlays
+                  overlays =
+                    if (pathExists overlaysPath) then
+                      mapAttrsToList (name: value: value) (self.overlays // snowballPackages)
+                    else
+                      [ ];
+                in
+                [
+                  (dir + "/${systemType}/${name}")
+                  (_: {
+                    nixpkgs = {
+                      inherit overlays;
+                      inherit (options.nixpkgs) config;
+                    };
+                  })
+                ]
+                ++ (allSystems.modules or [ ])
+                ++ (systemOptions.modules or [ ])
+                ++ optionals (pathExists nixosModulesPath) (flatten (attrValues self.nixosModules))
+                ++ optionals inputsHasHomeManager [
+                  home-manager.nixosModules.home-manager
+                  (
+                    { config, ... }:
                     {
-                      snowballPackages = _final: _prev: {
-                        snowball = self.packages."${systemType}";
+                      home-manager = {
+                        extraSpecialArgs = {
+                          inherit inputs;
+                          nixosConfig = config;
+                          target = "${systemType}/${name}";
+                        };
+                        users = mkIf (pathExists homesPath) (dirToHomes homesPath config.system.stateVersion);
                       };
                     }
-                  else
-                    { };
-                # Combine package overlay with user defined overlays
-                overlays =
-                  if (pathExists overlaysPath) then
-                    mapAttrsToList (name: value: value) (self.overlays // snowballPackages)
-                  else
-                    [ ];
-              in
-              [
-                (dir + "/${systemType}/${system}")
-                (_: {
-                  nixpkgs = {
-                    inherit overlays;
-                    inherit (options.nixpkgs) config;
-                  };
-                })
-              ]
-              ++ optionals (hasAttr "modules" allSystems) allSystems.modules
-              ++ optionals (hasAttr "modules" systemOptions) systemOptions.modules
-              ++ optionals (pathExists nixosModulesPath) (flatten (attrValues self.nixosModules))
-              ++ optionals inputsHasHomeManager [
-                home-manager.nixosModules.home-manager
-                (
-                  { config, ... }:
-                  {
-                    home-manager = {
-                      extraSpecialArgs = {
-                        inherit inputs;
-                        nixosConfig = config;
-                        target = "${systemType}/${system}";
-                      };
-                      users = mkIf (pathExists homesPath) (dirToHomes homesPath config.system.stateVersion);
-                    };
-                  }
-                )
-              ];
+                  )
+                ];
+            };
           }
-        ))
+        ) systemNames
       ) systemTypes;
     in
-    foldl' (setOfSystems: system: setOfSystems // system) { } systems;
+    listToAttrs (flatten systemsList);
 
   # This helper function loads the dirs and all its
   # subdirs of a directory and creates a module attribute set
@@ -171,12 +181,13 @@ let
   dirToModules =
     dir:
     let
-      modules = attrNames (readDir dir);
-      modulesWithSubmodules = map (module: {
-        "${module}" = toList ((fileFilter (file: file.name == "default.nix")) (dir + "/${module}"));
+      modules = getSupDirs dir;
+      modulesList = map (module: {
+        name = module;
+        value = toList ((fileFilter (file: file.name == "default.nix")) (dir + "/${module}"));
       }) modules;
     in
-    foldl' (setOfModules: module: setOfModules // module) { } modulesWithSubmodules;
+    listToAttrs modulesList;
 
   # This helper function loads the dirs and all its
   # subdirs of a directory and creates a overlay attribute set
@@ -186,15 +197,16 @@ let
   dirToOverlays =
     dir:
     let
-      overlayNames = attrNames (readDir dir);
-      overlays = map (overlay: {
-        "${overlay}" = import (dir + "/${overlay}") {
+      overlayNames = getSupDirs dir;
+      overlaysList = map (overlay: {
+        name = overlay;
+        value = import (dir + "/${overlay}") {
           inherit inputs;
           inherit self;
         };
       }) overlayNames;
     in
-    foldl' (setOfOverlays: overlay: setOfOverlays // overlay) { } overlays;
+    listToAttrs overlaysList;
 
   # This helper function loads the dirs and all its
   # subdirs of a directory and creates a attribute set
@@ -209,22 +221,24 @@ let
   dirToPackages =
     dir:
     let
-      packageNames = attrNames (readDir dir);
-      packagesList = map (
-        package:
-        map (
-          system:
-          let
-            pkgs = import nixpkgs { inherit system; };
-          in
-          {
-            "${system}"."${package}" = pkgs.callPackage (dir + "/${package}") { };
-          }
-        ) supportedSystems
-      ) packageNames;
-      packages = lib.lists.flatten packagesList;
+      packageNames = getSupDirs dir;
+      packagesList = map (system: {
+        name = system;
+        value = listToAttrs (
+          map (
+            package:
+            let
+              pkgs = import nixpkgs { inherit system; };
+            in
+            {
+              name = package;
+              value = pkgs.callPackage (dir + "/${package}") { };
+            }
+          ) packageNames
+        );
+      }) supportedSystems;
     in
-    foldl' (setOfOverlays: overlay: recursiveUpdate setOfOverlays overlay) { } packages;
+    listToAttrs packagesList;
 in
 optionalAttrs (pathExists systemsPath) {
   nixosConfigurations = dirToSystems systemsPath;
