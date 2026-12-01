@@ -132,11 +132,9 @@ let
                       { };
 
                   # Combine package overlay with user defined overlays
-                  overlays =
-                    if (pathExists overlaysPath) then
-                      mapAttrsToList (name: value: value) (self.overlays // snowballPackages)
-                    else
-                      [ ];
+                  overlays = mapAttrsToList (name: value: value) (
+                    snowballPackages // optionalAttrs (pathExists overlaysPath) self.overlays
+                  );
                 in
                 [
                   (dir + "/${systemType}/${name}")
