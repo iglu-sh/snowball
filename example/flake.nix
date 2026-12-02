@@ -23,6 +23,8 @@
         allowUnfree = true;
       };
 
-      example.modules = with inputs; [ disko.nixosModules.disko ];
+      systems = {
+        example.modules = with inputs; [ disko.nixosModules.disko ];
+      };
     };
 }

@@ -26,7 +26,7 @@ let
     optionalAttrs
     mapAttrsToList
     flatten
-    mkIf
+    filterAttrs
     ;
   inherit (lib.fileset) toList fileFilter;
 
@@ -50,10 +50,13 @@ let
       ];
 
   # Additional modules for each system
-  allSystems = if (hasAttr "allSystems" options) then options.allSystems else { };
+  systemsOptions = options.systems or { };
+  allSystemsOptions = systemsOptions.all or { };
+  homesOptions = options.homes or { };
+  allHomesOptions = homesOptions.all or { };
 
   # This helper function checks if a subdir is a directory and returns its name if so
-  getSupDirs = dir: attrNames (lib.filterAttrs (_: type: type == "directory") (readDir dir));
+  getSupDirs = dir: attrNames (filterAttrs (_: type: type == "directory") (readDir dir));
 
   # This helper function loads the dirs and subdirs
   # of a directory and creates a home attribute set
@@ -64,15 +67,21 @@ let
     dir: stateVersion:
     let
       users = attrNames (readDir dir);
-      homesList = map (user: {
-        name = user;
-        value = {
-          imports = [ (dir + "/${user}") ];
-          home = {
-            inherit stateVersion;
+      homesList = map (
+        user:
+        let
+          homeOptions = allHomesOptions."${user}".modules or [ ];
+        in
+        {
+          name = user;
+          value = {
+            imports = [ (dir + "/${user}") ] ++ homeOptions ++ (allHomesOptions.modules or [ ]);
+            home = {
+              inherit stateVersion;
+            };
           };
-        };
-      }) users;
+        }
+      ) users;
     in
     listToAttrs homesList;
 
@@ -104,7 +113,7 @@ let
         map (
           name:
           let
-            systemOptions = options."${name}" or { };
+            systemOptions = systemsOptions."${name}" or { };
           in
           {
             inherit name;
@@ -116,7 +125,7 @@ let
                 inherit self;
               }
               // (systemOptions.specialArgs or { })
-              // (allSystems.specialArgs or { });
+              // (allSystemsOptions.specialArgs or { });
 
               modules =
                 let
@@ -145,13 +154,18 @@ let
                     };
                   })
                 ]
-                ++ (allSystems.modules or [ ])
+                ++ (allSystemsOptions.modules or [ ])
                 ++ (systemOptions.modules or [ ])
                 ++ optionals (pathExists nixosModulesPath) (flatten (attrValues self.nixosModules))
                 ++ optionals inputsHasHomeManager [
                   home-manager.nixosModules.home-manager
                   (
                     { config, ... }:
+                    let
+                      validUsers = attrNames config.users.users;
+                      homes = if (pathExists homesPath) then (dirToHomes homesPath config.system.stateVersion) else { };
+                      validHomes = filterAttrs (name: value: (elem name validUsers)) homes;
+                    in
                     {
                       home-manager = {
                         extraSpecialArgs = {
@@ -159,7 +173,7 @@ let
                           nixosConfig = config;
                           target = "${systemType}/${name}";
                         };
-                        users = mkIf (pathExists homesPath) (dirToHomes homesPath config.system.stateVersion);
+                        users = validHomes;
                       };
                     }
                   )
