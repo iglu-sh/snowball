@@ -163,7 +163,7 @@ let
                     { config, ... }:
                     let
                       validUsers = attrNames config.users.users;
-                      homes = if (pathExists homesPath) then (dirToHomes homesPath config.system.stateVersion) else [ ];
+                      homes = if (pathExists homesPath) then (dirToHomes homesPath config.system.stateVersion) else { };
                       validHomes = filterAttrs (name: value: (elem name validUsers)) homes;
                     in
                     {
