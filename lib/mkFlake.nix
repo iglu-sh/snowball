@@ -64,7 +64,7 @@ let
   # becomes:
   # alice = <root>/home/alice;
   dirToHomes =
-    dir: stateVersion:
+    dir: nixosConfig:
     let
       users = attrNames (readDir dir);
       homesList = map (
@@ -77,7 +77,8 @@ let
           value = {
             imports = [ (dir + "/${user}") ] ++ homeOptions;
             home = {
-              inherit stateVersion;
+              inherit (nixosConfig.system) stateVersion;
+              homeDirectory = lib.mkDefault (nixosConfig.users.users."${user}".home or "");
             };
           };
         }
@@ -86,7 +87,7 @@ let
     listToAttrs homesList;
 
   # This helper function loads the dirs and subdirs
-  # of a directory and creates a hosts attribute set
+  # of a directory and creates a hosts attribute se(t
   # e.g.:    <root>/systems/x86_64-linux/example/default.nix
   # becomes:
   # example = {
@@ -163,7 +164,7 @@ let
                     { config, ... }:
                     let
                       validUsers = attrNames config.users.users;
-                      homes = if (pathExists homesPath) then (dirToHomes homesPath config.system.stateVersion) else { };
+                      homes = if (pathExists homesPath) then (dirToHomes homesPath config) else { };
                       validHomes = filterAttrs (name: value: (elem name validUsers)) homes;
                     in
                     {
