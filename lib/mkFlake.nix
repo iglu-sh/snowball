@@ -70,12 +70,12 @@ let
       homesList = map (
         user:
         let
-          homeOptions = allHomesOptions."${user}".modules or [ ];
+          homeOptions = homesOptions."${user}".modules or [ ];
         in
         {
           name = user;
           value = {
-            imports = [ (dir + "/${user}") ] ++ homeOptions ++ (allHomesOptions.modules or [ ]);
+            imports = [ (dir + "/${user}") ] ++ homeOptions;
             home = {
               inherit stateVersion;
             };
@@ -163,7 +163,7 @@ let
                     { config, ... }:
                     let
                       validUsers = attrNames config.users.users;
-                      homes = if (pathExists homesPath) then (dirToHomes homesPath config.system.stateVersion) else { };
+                      homes = if (pathExists homesPath) then (dirToHomes homesPath config.system.stateVersion) else [ ];
                       validHomes = filterAttrs (name: value: (elem name validUsers)) homes;
                     in
                     {
@@ -173,6 +173,7 @@ let
                           nixosConfig = config;
                           target = "${systemType}/${name}";
                         };
+                        sharedModules = allHomesOptions.modules or [ ];
                         users = validHomes;
                       };
                     }
