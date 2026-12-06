@@ -12,7 +12,7 @@ You simply create flake with snowball as input:
 {
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-26.11";
-    snowball.url = "github:Svenum/snowball";
+    snowball.url = "github:iglu-sh/snowball";
   };
 
   outputs =
