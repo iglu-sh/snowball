@@ -153,6 +153,8 @@ let
                       inherit overlays;
                       inherit (options.nixpkgs) config;
                     };
+
+                    networking.hostName = lib.mkDefault name;
                   })
                 ]
                 ++ (allSystemsOptions.modules or [ ])

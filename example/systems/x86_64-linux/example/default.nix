@@ -5,7 +5,6 @@
   ];
   boot.loader.grub.devices = [ "nodev" ];
 
-  networking.hostName = "nixos";
   users.users.nixos = {
     isNormalUser = true;
     extraGroups = [ "wheel" ];

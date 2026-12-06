@@ -2,6 +2,5 @@
 
 {
   home = {
-    inherit (nixosConfig.system) stateVersion;
   };
 }
